@@ -41,9 +41,9 @@ jobs:
       - name: Generate Dictionary File
         run: |
           ./imewlconverter/ImeWlConverterCmd -i scel -o rime -O buzzwords.dict.yaml \
-            --code-type pinyin --target-os linux --rank-generator 100 网络流行新词.scel
+            --code-type pinyin --rank-generator 100 网络流行新词.scel
 
-          if [ ! -f "buzzwords.dict.yaml" ]; then
+          if [ ! -s "buzzwords.dict.yaml" ]; then
             echo "::error::Dictionary file 'buzzwords.dict.yaml' was not generated."
             exit 1
           fi
