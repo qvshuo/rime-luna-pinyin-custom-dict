@@ -1,0 +1,152 @@
+name: Publish Rime dictionaries
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 5 * * 0'
+
+concurrency: dictionaries-release
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Prepare Tools and Source
+        run: |
+          wget https://github.com/studyzy/imewlconverter/releases/download/v3.7.0/imewlconverter_linux-x64.tar.gz
+          mkdir imewlconverter
+          tar -xzf imewlconverter_linux-x64.tar.gz -C imewlconverter
+
+          curl -fL \
+            -A "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.4 Mobile/15E148 Safari/604.1" \
+            -e "https://pinyin.sogou.com/" \
+            --retry 3 \
+            --retry-delay 5 \
+            -o 网络流行新词.scel \
+            "https://pinyin.sogou.com/d/dict/download_cell.php?id=4&name=网络流行新词"
+
+      - name: Generate Dictionary File
+        run: |
+          ./imewlconverter/ImeWlConverterCmd -i scel -o rime -O buzzwords.dict.yaml \
+            --code-type pinyin --target-os linux --rank-generator 100 网络流行新词.scel
+
+          if [ ! -f "buzzwords.dict.yaml" ]; then
+            echo "::error::Dictionary file 'buzzwords.dict.yaml' was not generated."
+            exit 1
+          fi
+          echo "Success: Dictionary file generated."
+
+      - name: Set Buzzwords Metadata
+        run: |
+          TODAY=$(TZ='Asia/Shanghai' date +'%Y%m%d')
+
+          cat > header.yaml <<EOF
+          ---
+          name: buzzwords
+          version: "$TODAY"
+          sort: by_weight
+          ...
+          EOF
+
+          cat header.yaml buzzwords.dict.yaml > temp.yaml && mv temp.yaml buzzwords.dict.yaml
+
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.x'
+          check-latest: true
+
+      - name: Install mw2fcitx
+        run: python -m pip install mw2fcitx==0.25.1
+
+      - name: Generate Yuanshen Dictionary
+        run: |
+          MAX_RETRIES=10
+          for i in $(seq 1 $MAX_RETRIES)
+          do
+            echo "Attempt $i/$MAX_RETRIES: Running dictionary generation..."
+            mw2fcitx -c config_script.py || true
+
+            if [ -s "yuanshen.dict.yaml" ]; then
+              echo "Success: 'yuanshen.dict.yaml' was generated."
+              exit 0
+            fi
+
+            if [ $i -lt $MAX_RETRIES ]; then
+              echo "Warning: File not found after attempt $i. Retrying in 10 minutes..."
+              sleep 600
+            fi
+          done
+
+          echo "Error: Failed to generate dictionary file after $MAX_RETRIES attempts."
+          exit 1
+
+      - name: Set Yuanshen Metadata
+        run: |
+          TODAY=$(TZ=Asia/Shanghai date +'%Y%m%d')
+
+          sed -i "0,/^name:.*/s//name: yuanshen/" yuanshen.dict.yaml
+          sed -i "0,/^version:.*/s//version: '$TODAY'/" yuanshen.dict.yaml
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: gaboolic/rime-frost
+          ref: master
+          path: frost
+          persist-credentials: false
+
+      - id: frost
+        run: echo "revision=$(git -C frost rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - id: wiki
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=felixonmars/fcitx5-pinyin-zhwiki
+          tag=$(gh release view --repo "$repo" --json tagName --jq .tagName)
+          date_pattern='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
+          mkdir -p dictionaries
+          for name in zhwiki zhwiktionary; do
+            gh release download "$tag" --repo "$repo" --dir dictionaries \
+              --pattern "$name-$date_pattern.dict.yaml"
+            files=(dictionaries/"$name"-$date_pattern.dict.yaml)
+            mv "${files[-1]}" "dictionaries/$name.dict.yaml"
+          done
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Collect dictionaries
+        run: |
+          cp frost/cn_dicts/{8105,41448,base}.dict.yaml dictionaries/
+          cp {buzzwords,yuanshen}.dict.yaml dictionaries/
+
+      - uses: softprops/action-gh-release@v3.0.5
+        with:
+          tag_name: dictionaries
+          name: Rime 拼音词库
+          body: |
+            白霜拼音 gaboolic/rime-frost@${{ steps.frost.outputs.revision }}
+            中文维基 felixonmars/fcitx5-pinyin-zhwiki@${{ steps.wiki.outputs.tag }}
+          files: |
+            dictionaries/8105.dict.yaml
+            dictionaries/41448.dict.yaml
+            dictionaries/base.dict.yaml
+            dictionaries/zhwiki.dict.yaml
+            dictionaries/zhwiktionary.dict.yaml
+            dictionaries/buzzwords.dict.yaml
+            dictionaries/yuanshen.dict.yaml
+          fail_on_unmatched_files: true
+          make_latest: true
