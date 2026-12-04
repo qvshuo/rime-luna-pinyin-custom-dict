@@ -40,12 +40,12 @@ jobs:
             "https://pinyin.sogou.com/d/dict/download_cell.php?id=4&name=网络流行新词"
 
           ./imewlconverter/ImeWlConverterCmd -i scel -o rime -O buzzwords.raw.dict.yaml \
-            --code-type pinyin --rank-generator 100 网络流行新词.scel
+            --code-type pinyin 网络流行新词.scel
           test -s buzzwords.raw.dict.yaml
           version=$(TZ=Asia/Shanghai date +%Y%m%d)
           {
             printf '%s\n' '---' 'name: buzzwords' "version: \"$version\"" 'sort: by_weight' '...'
-            cat buzzwords.raw.dict.yaml
+            cut -f1,2 buzzwords.raw.dict.yaml
           } > dictionaries/buzzwords.dict.yaml
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
