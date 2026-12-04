@@ -24,7 +24,8 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Prepare Tools and Source
+      - name: Generate Buzzwords Dictionary
+        id: buzzwords
         run: |
           mkdir dictionaries imewlconverter
           wget https://github.com/studyzy/imewlconverter/releases/download/v3.7.0/imewlconverter_linux-x64.tar.gz
@@ -38,15 +39,15 @@ jobs:
             -o 网络流行新词.scel \
             "https://pinyin.sogou.com/d/dict/download_cell.php?id=4&name=网络流行新词"
 
-      - name: Generate Buzzwords Dictionary
-        run: |
           ./imewlconverter/ImeWlConverterCmd -i scel -o rime -O buzzwords.raw.dict.yaml \
             --code-type pinyin --rank-generator 100 网络流行新词.scel
           test -s buzzwords.raw.dict.yaml
+          version=$(TZ=Asia/Shanghai date +%Y%m%d)
           {
-            printf '%s\n' '---' 'name: buzzwords' "version: \"$(TZ=Asia/Shanghai date +%Y%m%d)\"" 'sort: by_weight' '...'
+            printf '%s\n' '---' 'name: buzzwords' "version: \"$version\"" 'sort: by_weight' '...'
             cat buzzwords.raw.dict.yaml
           } > dictionaries/buzzwords.dict.yaml
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
         uses: actions/setup-python@v7.1.0
@@ -58,12 +59,16 @@ jobs:
         run: python -m pip install mw2fcitx==0.25.1
 
       - name: Generate Yuanshen Dictionary
+        id: yuanshen
         run: |
           for attempt in {1..10}; do
             echo "Generating Yuanshen dictionary (attempt $attempt/10)"
             rm -f yuanshen.dict.yaml
             if mw2fcitx -c config_script.py && grep -q $'\t' yuanshen.dict.yaml; then
+              version=$(sed -nE "1,/^\.\.\.$/s/^version: '([0-9]{8})'$/\1/p" yuanshen.dict.yaml)
+              test -n "$version"
               mv yuanshen.dict.yaml dictionaries/
+              echo "version=$version" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             if [ "$attempt" -lt 10 ]; then
@@ -84,15 +89,20 @@ jobs:
             gh release download "$tag" --repo "$repo" --dir dictionaries \
               --pattern "$name-$date_pattern.dict.yaml"
             files=(dictionaries/"$name"-$date_pattern.dict.yaml)
-            mv "${files[-1]}" "dictionaries/$name.dict.yaml"
+            asset=${files[${#files[@]}-1]}
+            date=${asset#"dictionaries/$name-"}
+            echo "$name=${date%.dict.yaml}" >> "$GITHUB_OUTPUT"
+            mv "$asset" "dictionaries/$name.dict.yaml"
           done
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - uses: softprops/action-gh-release@v3.0.5
         with:
           tag_name: dictionaries
-          name: Rime 拼音词库
-          body: 中文维基 felixonmars/fcitx5-pinyin-zhwiki@${{ steps.wiki.outputs.tag }}
+          name: Rime 朙月拼音词库
+          body: |
+            - 搜狗网络流行新词词库：${{ steps.buzzwords.outputs.version }}
+            - 原神词库：${{ steps.yuanshen.outputs.version }}
+            - 中文维基词库：百科 ${{ steps.wiki.outputs.zhwiki }}，词典 ${{ steps.wiki.outputs.zhwiktionary }}
           files: |
             dictionaries/zhwiki.dict.yaml
             dictionaries/zhwiktionary.dict.yaml
