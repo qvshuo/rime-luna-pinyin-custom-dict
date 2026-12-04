@@ -101,16 +101,6 @@ jobs:
           sed -i "0,/^name:.*/s//name: yuanshen/" yuanshen.dict.yaml
           sed -i "0,/^version:.*/s//version: '$TODAY'/" yuanshen.dict.yaml
 
-      - uses: actions/checkout@v7.0.1
-        with:
-          repository: gaboolic/rime-frost
-          ref: master
-          path: frost
-          persist-credentials: false
-
-      - id: frost
-        run: echo "revision=$(git -C frost rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
       - id: wiki
         env:
           GH_TOKEN: ${{ github.token }}
@@ -130,20 +120,14 @@ jobs:
 
       - name: Collect dictionaries
         run: |
-          cp frost/cn_dicts/{8105,41448,base}.dict.yaml dictionaries/
           cp {buzzwords,yuanshen}.dict.yaml dictionaries/
 
       - uses: softprops/action-gh-release@v3.0.5
         with:
           tag_name: dictionaries
           name: Rime 拼音词库
-          body: |
-            白霜拼音 gaboolic/rime-frost@${{ steps.frost.outputs.revision }}
-            中文维基 felixonmars/fcitx5-pinyin-zhwiki@${{ steps.wiki.outputs.tag }}
+          body: 中文维基 felixonmars/fcitx5-pinyin-zhwiki@${{ steps.wiki.outputs.tag }}
           files: |
-            dictionaries/8105.dict.yaml
-            dictionaries/41448.dict.yaml
-            dictionaries/base.dict.yaml
             dictionaries/zhwiki.dict.yaml
             dictionaries/zhwiktionary.dict.yaml
             dictionaries/buzzwords.dict.yaml
