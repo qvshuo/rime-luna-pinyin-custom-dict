@@ -26,42 +26,27 @@ jobs:
 
       - name: Prepare Tools and Source
         run: |
+          mkdir dictionaries imewlconverter
           wget https://github.com/studyzy/imewlconverter/releases/download/v3.7.0/imewlconverter_linux-x64.tar.gz
-          mkdir imewlconverter
           tar -xzf imewlconverter_linux-x64.tar.gz -C imewlconverter
 
           curl -fL \
-            -A "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.4 Mobile/15E148 Safari/604.1" \
+            -A "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1" \
             -e "https://pinyin.sogou.com/" \
             --retry 3 \
             --retry-delay 5 \
             -o 网络流行新词.scel \
             "https://pinyin.sogou.com/d/dict/download_cell.php?id=4&name=网络流行新词"
 
-      - name: Generate Dictionary File
+      - name: Generate Buzzwords Dictionary
         run: |
-          ./imewlconverter/ImeWlConverterCmd -i scel -o rime -O buzzwords.dict.yaml \
+          ./imewlconverter/ImeWlConverterCmd -i scel -o rime -O buzzwords.raw.dict.yaml \
             --code-type pinyin --rank-generator 100 网络流行新词.scel
-
-          if [ ! -s "buzzwords.dict.yaml" ]; then
-            echo "::error::Dictionary file 'buzzwords.dict.yaml' was not generated."
-            exit 1
-          fi
-          echo "Success: Dictionary file generated."
-
-      - name: Set Buzzwords Metadata
-        run: |
-          TODAY=$(TZ='Asia/Shanghai' date +'%Y%m%d')
-
-          cat > header.yaml <<EOF
-          ---
-          name: buzzwords
-          version: "$TODAY"
-          sort: by_weight
-          ...
-          EOF
-
-          cat header.yaml buzzwords.dict.yaml > temp.yaml && mv temp.yaml buzzwords.dict.yaml
+          test -s buzzwords.raw.dict.yaml
+          {
+            printf '%s\n' '---' 'name: buzzwords' "version: \"$(TZ=Asia/Shanghai date +%Y%m%d)\"" 'sort: by_weight' '...'
+            cat buzzwords.raw.dict.yaml
+          } > dictionaries/buzzwords.dict.yaml
 
       - name: Set up Python
         uses: actions/setup-python@v7.1.0
@@ -74,42 +59,27 @@ jobs:
 
       - name: Generate Yuanshen Dictionary
         run: |
-          MAX_RETRIES=10
-          for i in $(seq 1 $MAX_RETRIES)
-          do
-            echo "Attempt $i/$MAX_RETRIES: Running dictionary generation..."
-            mw2fcitx -c config_script.py || true
-
-            if [ -s "yuanshen.dict.yaml" ]; then
-              echo "Success: 'yuanshen.dict.yaml' was generated."
+          for attempt in {1..10}; do
+            echo "Generating Yuanshen dictionary (attempt $attempt/10)"
+            rm -f yuanshen.dict.yaml
+            if mw2fcitx -c config_script.py && grep -q $'\t' yuanshen.dict.yaml; then
+              mv yuanshen.dict.yaml dictionaries/
               exit 0
             fi
-
-            if [ $i -lt $MAX_RETRIES ]; then
-              echo "Warning: File not found after attempt $i. Retrying in 10 minutes..."
+            if [ "$attempt" -lt 10 ]; then
               sleep 600
             fi
           done
-
-          echo "Error: Failed to generate dictionary file after $MAX_RETRIES attempts."
+          echo "::error::Failed to generate Yuanshen dictionary after 10 attempts."
           exit 1
-
-      - name: Set Yuanshen Metadata
-        run: |
-          TODAY=$(TZ=Asia/Shanghai date +'%Y%m%d')
-
-          sed -i "0,/^name:.*/s//name: yuanshen/" yuanshen.dict.yaml
-          sed -i "0,/^version:.*/s//version: '$TODAY'/" yuanshen.dict.yaml
 
       - id: wiki
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
           repo=felixonmars/fcitx5-pinyin-zhwiki
           tag=$(gh release view --repo "$repo" --json tagName --jq .tagName)
           date_pattern='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
-          mkdir -p dictionaries
           for name in zhwiki zhwiktionary; do
             gh release download "$tag" --repo "$repo" --dir dictionaries \
               --pattern "$name-$date_pattern.dict.yaml"
@@ -117,10 +87,6 @@ jobs:
             mv "${files[-1]}" "dictionaries/$name.dict.yaml"
           done
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-      - name: Collect dictionaries
-        run: |
-          cp {buzzwords,yuanshen}.dict.yaml dictionaries/
 
       - uses: softprops/action-gh-release@v3.0.5
         with:
