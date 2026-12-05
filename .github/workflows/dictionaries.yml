@@ -1,4 +1,4 @@
-name: publish rime luna-pinyin custom dictionaries
+name: Publish rime luna-pinyin custom dictionaries
 
 on:
   workflow_dispatch:
