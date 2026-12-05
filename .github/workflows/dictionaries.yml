@@ -1,4 +1,4 @@
-name: Publish Rime dictionaries
+name: publish rime luna-pinyin custom dictionaries
 
 on:
   workflow_dispatch:
@@ -39,13 +39,20 @@ jobs:
             -o 网络流行新词.scel \
             "https://pinyin.sogou.com/d/dict/download_cell.php?id=4&name=网络流行新词"
 
-          ./imewlconverter/ImeWlConverterCmd -i scel -o rime -O buzzwords.raw.dict.yaml \
-            --code-type pinyin 网络流行新词.scel
-          test -s buzzwords.raw.dict.yaml
+          # Export word and space-separated pinyin as two tab-separated fields.
+          ./imewlconverter/ImeWlConverterCmd -i scel -o self -O buzzwords.tsv \
+            --code-type pinyin --custom-format $'213 \tnyyn' 网络流行新词.scel
+          if ! awk -F '\t' '
+            NF != 2 || $1 !~ /[^[:space:]]/ || $2 !~ /[^[:space:]]/ { exit 1 }
+            END { if (NR == 0) exit 1 }
+          ' buzzwords.tsv; then
+            echo "::error::Buzzwords export must contain nonempty word and pinyin fields on each row."
+            exit 1
+          fi
           version=$(TZ=Asia/Shanghai date +%Y%m%d)
           {
             printf '%s\n' '---' 'name: buzzwords' "version: \"$version\"" 'sort: by_weight' '...'
-            cut -f1,2 buzzwords.raw.dict.yaml
+            cat buzzwords.tsv
           } > dictionaries/buzzwords.dict.yaml
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -78,34 +85,14 @@ jobs:
           echo "::error::Failed to generate Yuanshen dictionary after 10 attempts."
           exit 1
 
-      - id: wiki
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          repo=felixonmars/fcitx5-pinyin-zhwiki
-          tag=$(gh release view --repo "$repo" --json tagName --jq .tagName)
-          date_pattern='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
-          for name in zhwiki zhwiktionary; do
-            gh release download "$tag" --repo "$repo" --dir dictionaries \
-              --pattern "$name-$date_pattern.dict.yaml"
-            files=(dictionaries/"$name"-$date_pattern.dict.yaml)
-            asset=${files[${#files[@]}-1]}
-            date=${asset#"dictionaries/$name-"}
-            echo "$name=${date%.dict.yaml}" >> "$GITHUB_OUTPUT"
-            mv "$asset" "dictionaries/$name.dict.yaml"
-          done
-
       - uses: softprops/action-gh-release@v3.0.5
         with:
           tag_name: dictionaries
-          name: Rime 朙月拼音词库
+          name: Rime 朙月拼音自定词库
           body: |
             - 搜狗网络流行新词词库：${{ steps.buzzwords.outputs.version }}
             - 原神词库：${{ steps.yuanshen.outputs.version }}
-            - 中文维基词库：百科 ${{ steps.wiki.outputs.zhwiki }}，词典 ${{ steps.wiki.outputs.zhwiktionary }}
           files: |
-            dictionaries/zhwiki.dict.yaml
-            dictionaries/zhwiktionary.dict.yaml
             dictionaries/buzzwords.dict.yaml
             dictionaries/yuanshen.dict.yaml
           fail_on_unmatched_files: true
